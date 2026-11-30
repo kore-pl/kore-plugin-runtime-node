@@ -2,7 +2,7 @@
 
 语言：[简体中文](docs/DETAIL.md) · [English](docs/DETAIL.en.md) · [Español](docs/DETAIL.es.md) · [Français](docs/DETAIL.fr.md) · [Deutsch](docs/DETAIL.de.md) · [Русский](docs/DETAIL.ru.md) · [Português](docs/DETAIL.pt.md)
 
-Node.js 运行时插件（**基础级**）：真实检测宿主已安装的 Node、汇总单版本详情、
+Node.js 运行时插件（**生产级**）：真实检测宿主已安装的 Node、汇总单版本详情、
 扫描 Node 项目并做健康检查；0.3.0 起补**默认版本切换**（把某个已装版本钉给站点与守护用）与
 **单进程守护**（启动 / 停止 / 重启 / 状态 / 日志尾部，类似 pm2 的极简版）。
 **不内置 node 二进制、不引入常驻中间件、不做容器编排**：守护没有 supervisor 进程，
@@ -10,7 +10,7 @@ Node.js 运行时插件（**基础级**）：真实检测宿主已安装的 Node
 
 ## 协议面
 
-- `kore.plugin.v1`，`lifecycle=lazy`，`depth_level=basic`（核心路径可用；边界用例延 v1.1，非功能降级），插件级能力 `system:admin` + `proc:write`（后者是守护启停真实进程所需；方法级能力只能收窄、不能跨域放大）
+- `kore.plugin.v1`，`lifecycle=lazy`，`depth_level=production`（已升生产级，含边界用例 + 故障注入），插件级能力 `system:admin` + `proc:write`（后者是守护启停真实进程所需；方法级能力只能收窄、不能跨域放大）
 - **方法级能力**（`method_capabilities`，13 条）：只读探测与列表 / 日志 = `system:read`；
   版本钉住与守护配置增删 = `system:admin`；`guard.start` / `guard.stop` / `guard.restart` = `proc:write`
 - 方法：`versions` / `info` / `projects` / `doctor` / `paths` / `use` /
@@ -237,7 +237,7 @@ MIT，见 [LICENSE](LICENSE)。
 - **贡献**：[CONTRIBUTING.md](CONTRIBUTING.md)（构建、门禁、发版、边界）。
 - **安全**：[SECURITY.md](SECURITY.md)——漏洞不要开公开 issue。
 - **行为准则**：[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
-- **兼容性**：`protocol: kore.plugin.v1` · `requires_kore: >=0.1.0 <0.2.0` · `lifecycle: lazy` · 深度等级 `basic`。
+- **兼容性**：`protocol: kore.plugin.v1` · `requires_kore: >=0.1.0 <0.2.0` · `lifecycle: lazy` · 深度等级 `production`。
 - **验证方式**：本地 `make check` 优先（GitHub CI 只手动触发，Gitea CI 按版本 tag 触发；发布前 `make dist` 连跑两次核对 sha 一致）。
 - **发布产物**：`make dist` → `dist/runtime-node-0.4.2.tar.gz` + `.sha256`（位级可复现，连跑两次 sha 相同）。
 - **相关仓库**：[索引 kore-plugins](https://github.com/kore-pl/kore-plugins) · [协议文档](https://github.com/kore-pl/kore/blob/main/docs/PLUGIN-PROTOCOL.md) · [SDK 指南](https://github.com/kore-pl/kore/blob/main/docs/PLUGIN-SDK.md)

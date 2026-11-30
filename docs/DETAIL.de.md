@@ -8,7 +8,7 @@ It ships no node binary, adds no resident middleware and does no container orche
 
 ## Protocol and compatibility
 
-Protocol `kore.plugin.v1`, `lifecycle=lazy`, `depth_level=basic`, `requires_kore >=0.1.0 <0.2.0`.
+Protocol `kore.plugin.v1`, `lifecycle=lazy`, `depth_level=production`, `requires_kore >=0.1.0 <0.2.0`.
 Plugin capabilities `system:admin` + `proc:write`; of the 13 method-level capabilities, read-only probes / lists / logs are `system:read`, version pinning and daemon config are `system:admin`, `guard.start` / `guard.stop` / `guard.restart` are `proc:write`.
 
 ## Methods

@@ -8,7 +8,7 @@
 
 ## 协议与兼容性
 
-协议 `kore.plugin.v1`，`lifecycle=lazy`，`depth_level=basic`，`requires_kore >=0.1.0 <0.2.0`。
+协议 `kore.plugin.v1`，`lifecycle=lazy`，`depth_level=production`，`requires_kore >=0.1.0 <0.2.0`。
 插件级能力 `system:admin` + `proc:write`；13 条方法级能力中只读探测 / 列表 / 日志为 `system:read`，版本钉住与守护配置增删为 `system:admin`，`guard.start` / `guard.stop` / `guard.restart` 为 `proc:write`。
 
 ## 方法
