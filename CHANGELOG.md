@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.4.2] - 2026-11-30
+
+### Added
+
+- **边界用例（`tests/boundary/`，PLUGIN-CATALOG 判据① 四类齐备）**：helper 假宿主 + 四个测试文件，全部走真实分发入口 `nodeop.Call`，断言真实行为而不是"不 panic"：
+  - `invalid_input`：16 个已声明方法各自的真实执行面分发（假宿主计数/入参/落盘核对）+ 15 个非声明方法名（域不符、大小写不符、裸动词、首尾空白）一律 `E_NOTFOUND`；`null`/数组/标量/空载荷/多对象/未知字段对每个方法回 `E_INVALID`，且执行面零调用、状态目录零落盘；root、应用名、入口脚本、包列表缺失时给字段级文案。
+  - `permission`：root 白名单与 `..`/NUL/反斜杠/相对路径/软链逃逸双层（词法 + EvalSymlinks）校验；入口脚本越出应用目录、运行中应用拒绝删除；隔离扩展前缀软链逃逸拒绝、删除软链后恢复；未安装版本不得钉为默认；状态目录只读时 `E_INTERNAL` 且权限恢复后可用。
+  - `resource`：日志尾部 64 KiB / 500 行双上限并丢弃被截断首行；npm 输出 64 KiB 首尾截断；单次 50 包上限与包名白名单（挡 `-g` / `@scope` / 选项注入）；`package.json` 64 KiB、扫描深度 3、目录条目 200；守护 32 应用 / 16 参数 / 256 字符；外部命令 5s 硬超时用「先输出版本再睡 12 秒」的假 node 验证进程被杀且版本不被采信。
+  - `concurrency`：`go func` + `sync.WaitGroup` 真并发——共享 Guard 并发 `guard.add`/`guard.list` 终态一致且排序无重复；`apps.json` 与 `default-version.json` 的原子可见性（写者/读者并发无半截 JSON）；只读方法并发结果一致；`make race` 以 `-race` 跑本目录。
+- 吸收 `internal/nodeop/zeroparam_test.go`（前人未提交的 G-33 A1 用例）：断言 `runtime-node.versions` 零参数请求确实到达执行面且不返回 `E_INVALID`。
+
+### Changed
+
+- **`depth_level`: `basic` → `production`**：判据①（边界用例四类）随 `make check`（`go test ./...`）与 `make race`（`-race`）真跑通过，判据②（`tests/fault` 四类故障注入）原本已具备；0.2.5 因缺 `tests/boundary/` 降为 basic 的理由已消除。不改方法契约与运行时行为，仅测试与元数据；按 RELEASE.md §0 因 dist sha 变化 bump patch。
+
 ## [0.4.1] - 2026-11-26
 
 ### Fixed
