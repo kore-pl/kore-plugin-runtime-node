@@ -142,7 +142,7 @@ func requireCgroupSupport(t *testing.T) cgroupSupport {
 
 // realCgroupUnitName 生成唯一的瞬时 scope 名（scope 结束后 systemd 自动卸载）。
 func realCgroupUnitName(kind string) string {
-	return fmt.Sprintf("kore-rn-cgroup-%s-%d-%d", kind, os.Getpid(), time.Now().UnixNano())
+	return fmt.Sprintf("kore-fault-runtime-node-%s-%d-%d", kind, os.Getpid(), time.Now().UnixNano())
 }
 
 // writeCgroupWrapper 把 systemd-run 包成 npm 替身入口：生产执行路径只认一个可执行
