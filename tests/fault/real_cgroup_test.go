@@ -3,15 +3,22 @@
 // 真实 cgroup OOM 用例：生产 ext.install 路径拉起的 npm 替身被包进 systemd 用户
 // 瞬时 scope（scope 上施加 MemoryMax=32M + MemorySwapMax=0 + OOMPolicy=continue），
 // 替身在 scope 内拉起本机真实 node 进程分配 128 MiB 匿名内存，内核 OOM killer 以
-// SIGKILL 终止 node（scope 内最大的进程），替身以 137 退出、把内核取证落盘。断言：
-//  1. runtime-node.ext.install 返回可读的 E_INTERNAL（scope 以 137 退出），不是静默
-//     成功、不是超时；
+// SIGKILL 终止 node（hog 先自升 oom_score_adj=1000 钉死受害者，rphp 先例），替身
+// wait 到 137 后把内核取证落盘。断言：
+//  1. runtime-node.ext.install 返回可读的 E_INTERNAL，不是静默成功、不是超时；死亡
+//     形态双形态（rpy 先例）：node 被杀经替身 wait 传播为 "exit status 137"，或
+//     node 死后回收窗口内替身自身被内核 OOM 杀死、exec 链（替身=systemd-run，即 Go
+//     直接子进程）传播为 "signal: killed"——两者同源（内核 OOM SIGKILL），任一命中；
 //  2. 内核事实可查：scope 内 memory.max=32M、memory.swap.max=0、memory.events
-//     oom/oom_kill≥1、被终止的 node 退出状态 137（128+SIGKILL）；
+//     oom/oom_kill≥1（形态 B 下 events 取证随替身丢失时，由 systemd 用户 journal 的
+//     本 unit 内核 OOM 记录旁证）、被终止的 node 退出状态 137（128+SIGKILL）；
 //  3. 瞬时 scope 无残留（单元 not-found、cgroup 目录消失）、scope 主进程已回收。
 //
 // 真伪口径：被 OOM 终止的是本机真实 node 二进制（nvm 安装）；替身的只是「npm」
 // 入口名与包住它的 scope——内核限额、OOM killer、memory.events 全是真实内核行为。
+// 替身收尾取证不 fork 外部命令（read/printf builtin 读 events）：node 死后的回收
+// 窗口内 scope usage 仍贴着 32M，fork/exec 的页表与匿名内存会再次触发 OOM 把替身
+// （取证与 137 传播的载体）一起杀死——2026-12-01 一次性复现 12 跑 6 败实测。
 //
 // 依赖 systemd 用户管理器（systemd-run --user）与真实 node（内存分配器）；环境
 // 不具备时 skip 并打印复现命令与原文——skip 不是通过，真实注入由
@@ -55,6 +62,7 @@ const (
 type cgroupSupport struct {
 	systemdRun  string
 	systemctl   string
+	journalCtl  string
 	xdgRunDir   string
 	dbusAddress string
 }
@@ -87,6 +95,8 @@ func requireCgroupSupport(t *testing.T) cgroupSupport {
 			"复现命令 `systemd-run --user --scope -p MemoryMax=32M -p MemorySwapMax=0 -- true`"),
 		systemctl: requireBin(t, "systemctl",
 			"复现命令 `systemctl --user show <unit>.scope -p LoadState`"),
+		journalCtl: requireBin(t, "journalctl",
+			"复现命令 `journalctl --user -g 'kernel OOM killer killed'`；memory.events 取证在回收窗口形态下随替身丢失时，由本 unit 的 systemd journal 内核 OOM 记录旁证"),
 	}
 
 	xdg := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR"))
@@ -149,8 +159,12 @@ exec '%s' --user --quiet --collect --scope --unit=%s -p MemoryMax=%s -p MemorySw
 }
 
 // writeCgroupStandIn 写出被 OOM 的 node 的宿主替身：先记录自身 cgroup 与限额
-// （证明它在 scope 内），再拉起真实 node 分块分配 128 MiB 触发内核 OOM，最后把
-// node 的退出状态与 memory.events 落盘，并以该状态退出——生产执行路径看到的必须是
+// （证明它在 scope 内），再拉起真实 node——node 先自升 oom_score_adj=1000（非特权
+// 进程允许自升，rphp 先例：victim 选择由此钉死；写入失败以 3 退出让断言响亮报出，
+// 不静默降级回掷硬币）——分块分配 128 MiB 触发内核 OOM，最后 wait 到 node 退出
+// 状态并落盘。收尾取证只用 shell builtin（echo/read/printf），不 fork 外部命令：
+// node 死后的回收窗口内 scope usage 仍贴着 32M，fork 的页表与匿名内存会再次触发
+// OOM 把替身连同取证一起杀死（2026-12-01 复现实测）。生产执行路径看到的必须是
 // 一次失败。
 func writeCgroupStandIn(t *testing.T, dir, unit, evidence string) string {
 	t.Helper()
@@ -165,14 +179,15 @@ memory_swap_max=$(cat "/sys/fs/cgroup$cgroup_path/memory.swap.max" 2>/dev/null)
   echo "memory.max=$memory_max"
   echo "memory.swap.max=$memory_swap_max"
 } >> '%s'
-node -e 'var chunks = []; (function hog() { chunks.push(Buffer.alloc(%d, 0x78)); if (chunks.length < %d) { setTimeout(hog, 5); } })()' &
+node -e 'try{require("fs").writeFileSync("/proc/self/oom_score_adj","1000")}catch(e){process.exit(3)}; var chunks = []; (function hog() { chunks.push(Buffer.alloc(%d, 0x78)); if (chunks.length < %d) { setTimeout(hog, 5); } })()' &
 hog_pid=$!
 echo "hog_pid=$hog_pid" >> '%s'
 wait "$hog_pid"
 hog_status=$?
 {
   echo "hog_status=$hog_status"
-  cat "/sys/fs/cgroup$cgroup_path/memory.events" 2>/dev/null
+  echo "events:"
+  while IFS= read -r evline; do printf '%%s\n' "$evline"; done < "/sys/fs/cgroup$cgroup_path/memory.events" 2>/dev/null
 } >> '%s'
 exit "$hog_status"
 `, unit, evidence,
@@ -236,9 +251,23 @@ func atoiOrZero(raw string) int {
 	return value
 }
 
+// journalOOMKillForUnit 查 systemd 用户实例 journal：本 unit 是否出现内核 OOM killer
+// 记录（systemd 对发生 OOM 的单元记录 "The kernel OOM killer killed some processes
+// in this unit."）。unit 名含 pid+纳秒时间戳全局唯一，无需时间窗。作为形态 B 下
+// memory.events 取证随替身丢失时的内核事实旁证（round21-final-gate §4.2 同款取证）。
+func journalOOMKillForUnit(t *testing.T, journalCtl, unit string) bool {
+	t.Helper()
+	out, err := exec.Command(journalCtl, "--user", "--quiet", "--no-pager",
+		"--output=cat", "-g", "kernel OOM killer killed").CombinedOutput()
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(out), unit)
+}
+
 // assertCgroupOOM 断言内核事实，而不是只看 Go 侧错误文案：
 // scope 限额生效、node 确实被 SIGKILL、memory.events 记录了 OOM、scope 主进程已回收。
-func assertCgroupOOM(t *testing.T, evidence cgroupEvidence, unit string) {
+func assertCgroupOOM(t *testing.T, evidence cgroupEvidence, unit, journalCtl string) {
 	t.Helper()
 	if evidence.unit != unit {
 		t.Fatalf("取证 unit=%q，期望 %q（替身跑在了别的 scope）；取证：\n%s", evidence.unit, unit, evidence.raw)
@@ -262,8 +291,17 @@ func assertCgroupOOM(t *testing.T, evidence cgroupEvidence, unit string) {
 			evidence.hogStatus, realCgroupKilledStatus, evidence.raw)
 	}
 	if evidence.oom < 1 || evidence.oomKill < 1 {
-		t.Fatalf("memory.events oom=%d oom_kill=%d，期望均 ≥1（内核 OOM 未发生）；取证：\n%s",
-			evidence.oom, evidence.oomKill, evidence.raw)
+		// 形态 B 兜底：替身在 node 死后的回收窗口内被内核 OOM 杀死时，收尾的
+		// memory.events 读取随替身一起丢失。内核事实改由两路同源证据旁证：
+		// ① systemd 用户 journal 的本 unit 内核 OOM 记录；② 替身在 wait 返回后
+		// 已落盘的 hog_status=137（node 被内核 SIGKILL 的直接观测）。
+		// 两者缺一即失败——OOM 物理事实的断言语义不放宽。
+		if evidence.hogStatus == realCgroupKilledStatus && journalOOMKillForUnit(t, journalCtl, unit) {
+			t.Logf("memory.events 取证随替身丢失（回收窗口形态），journal 旁证命中本 unit 内核 OOM")
+		} else {
+			t.Fatalf("memory.events oom=%d oom_kill=%d，期望均 ≥1（内核 OOM 未发生，或取证丢失且 journal 无本 unit 的内核 OOM 记录）；取证：\n%s",
+				evidence.oom, evidence.oomKill, evidence.raw)
+		}
 	}
 	if err := alivePID(evidence.pid); err == nil {
 		t.Fatalf("scope 主进程 pid=%d 未被回收（kill(pid,0)=nil，期望 ESRCH）", evidence.pid)
@@ -332,11 +370,24 @@ func TestRealCgroupOOMExtNodeReadableFailure(t *testing.T) {
 	outcome := awaitFaultCall(t, out)
 	elapsed := time.Since(started)
 
-	requireReadableFailure(t, outcome, pluginapi.E_INTERNAL, "npm", strconv.Itoa(realCgroupKilledStatus))
+	requireReadableFailure(t, outcome, pluginapi.E_INTERNAL, "npm")
+	// 死亡形态双形态断言（rpy 先例；round21-final-gate §4.2 取证）：内核 OOM 每轮
+	// 真实发生，变的是死亡形态传播——
+	//   形态 A：node 被杀 → 替身 wait 得 137 → exec 链 exit 137 → "exit status 137"；
+	//   形态 B：node 死后回收窗口内替身自身被内核 OOM SIGKILL → exec 链即 Go 直接
+	//           子进程 → "signal: killed"。
+	// 两者同源（内核 OOM SIGKILL），任一命中即过；hog 已自升 oom_score_adj=1000
+	// 钉死 OOM#1 受害者（rphp 先例），双形态保留为兜底。静默成功/超时分支的排除
+	// 由 requireReadableFailure + requireFastReturn 保持，不放宽。
+	if !strings.Contains(outcome.message, "signal: killed") &&
+		!strings.Contains(outcome.message, strconv.Itoa(realCgroupKilledStatus)) {
+		t.Fatalf("错误信息 %q 未含 %q 或 %q（死亡形态既非 exit 137 亦非 signal: killed，传播链异常）",
+			outcome.message, strconv.Itoa(realCgroupKilledStatus), "signal: killed")
+	}
 	requireFastReturn(t, elapsed, realCgroupReturnBudget, outcome)
 
 	evidence := readCgroupEvidence(t, evidencePath)
-	assertCgroupOOM(t, evidence, unit)
+	assertCgroupOOM(t, evidence, unit, support.journalCtl)
 	assertCgroupScopeGone(t, support.systemctl, unit, evidence.cgroup)
 
 	t.Logf("真实 cgroup OOM 证据（ext.install）：scope=%s memory.max=%s memory.swap.max=%s；"+
