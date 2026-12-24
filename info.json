@@ -1,7 +1,7 @@
 {
   "id": "runtime-node",
   "name": "Node 运行时插件",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "protocol": "kore.plugin.v1",
   "lifecycle": "lazy",
   "depth_level": "production",
@@ -29,7 +29,7 @@
     "runtime-node.ext.remove": "system:admin"
   },
   "triggers": [],
-  "requires_kore": ">=0.1.0 <0.2.0",
+  "requires_kore": ">=0.1.0 <0.3.0",
   "resources": {
     "memory_mb": 6,
     "cpu_quota": "15%",
@@ -40,5 +40,5 @@
   "scenario_tags": [
     "app"
   ],
-  "size_bytes": 1574105
+  "size_bytes": 1574101
 }
